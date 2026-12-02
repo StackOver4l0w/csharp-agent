@@ -3,13 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace CSharpAgent
 {
-    internal struct Parameters
-    {
-        public uint InjectorVersion;
-        public uint InjectorCompilationType;
-        public IntPtr DllPath;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     internal struct SYSTEM_INFO
     {
@@ -38,8 +31,9 @@ namespace CSharpAgent
         public string szCSDVersion;
     }
 
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    internal delegate int EntryDelegate(ulong injectorVersion);
+    // The injected agent's entry point: no arguments, never returns.
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    internal delegate int EntryDelegate();
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct MEMORY_BASIC_INFORMATION
