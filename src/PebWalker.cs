@@ -6,8 +6,30 @@ namespace CSharpAgent
 {
     internal class PebWalker
     {
-        private static IntPtr cachedNtdllBase;        
-        private static IntPtr cachedExecutableMemory; 
+        // Resolved once per process: ntdll is found through Process.Modules because the PEB
+        // is not known yet, and the query function through ntdll's export table.
+        private static IntPtr cachedNtdllBase;
+        private static QueryProcessInfoDelegate cachedQueryProcessInfo;
+
+        // 0x55D5760E = HashString("NtQueryInformationProcess")
+        private const uint HashQueryProcessInfo = 0x55D5760Eu;
+        private const int ProcessBasicInfoClass = 0;
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int QueryProcessInfoDelegate(IntPtr process, int infoClass,
+            ref ProcessBasicInfo info, uint infoLength, out uint returnLength);
+
+        // PROCESS_BASIC_INFORMATION in full: its size is passed to the query; only PebAddress is read.
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessBasicInfo
+        {
+            public int ExitStatus;
+            public IntPtr PebAddress;
+            public IntPtr AffinityMask;
+            public int BasePriority;
+            public IntPtr ProcessId;
+            public IntPtr ParentProcessId;
+        }
 
         public static IntPtr IntPtrAdd(IntPtr p0, int p1)
         {
@@ -34,155 +56,46 @@ namespace CSharpAgent
             return ResolveExportByHash(moduleBase, exportHash);
         }
 
-        private static IntPtr ResolveFromProcessModules(string moduleName)
+        private static IntPtr NtdllBase()
         {
+            if (cachedNtdllBase != IntPtr.Zero) return cachedNtdllBase;
             try
             {
-                foreach (ProcessModule module in Process.GetCurrentProcess().Modules)
-                {
-                    if (string.Equals(module.ModuleName, moduleName, StringComparison.OrdinalIgnoreCase))
-                        return module.BaseAddress;
-                }
+                using (var process = Process.GetCurrentProcess())
+                    foreach (ProcessModule module in process.Modules)
+                        if (string.Equals(module.ModuleName, "ntdll.dll", StringComparison.OrdinalIgnoreCase))
+                        {
+                            cachedNtdllBase = module.BaseAddress;
+                            break;
+                        }
             }
             catch { }
-            return IntPtr.Zero;
+            return cachedNtdllBase;
         }
 
-        private static NtQueryVirtualMemoryDelegate Query()
+        private static QueryProcessInfoDelegate QueryProcessInfo()
         {
-            if (cachedNtdllBase == IntPtr.Zero)
-                cachedNtdllBase = ResolveFromProcessModules("ntdll.dll");
-            if (cachedNtdllBase == IntPtr.Zero)
-                return null;
-
-            IntPtr ptrExport = ResolveExportByHash(cachedNtdllBase, HashString("NtQueryVirtualMemory"));
-            if (ptrExport == IntPtr.Zero)
-                return null;
-
-            return Marshal.GetDelegateForFunctionPointer(ptrExport, typeof(NtQueryVirtualMemoryDelegate)) as NtQueryVirtualMemoryDelegate;
+            if (cachedQueryProcessInfo != null) return cachedQueryProcessInfo;
+            var ntdll = NtdllBase();
+            if (ntdll == IntPtr.Zero) return null;
+            var ptr = ResolveExportByHash(ntdll, HashQueryProcessInfo);
+            if (ptr == IntPtr.Zero) return null;
+            cachedQueryProcessInfo = (QueryProcessInfoDelegate)Marshal.GetDelegateForFunctionPointer(
+                ptr, typeof(QueryProcessInfoDelegate));
+            return cachedQueryProcessInfo;
         }
 
-        private static IntPtr FindExecutableMemory()
-        {
-            var query = Query();
-            if (query == null)
-                return IntPtr.Zero;
-            
-            if (cachedExecutableMemory != IntPtr.Zero && IsRwx(query, cachedExecutableMemory))
-                return cachedExecutableMemory;
-
-            cachedExecutableMemory = IntPtr.Zero;
-
-            IntPtr found = ScanForRwx(query);
-            if (found != IntPtr.Zero)
-                cachedExecutableMemory = found;
-
-            return cachedExecutableMemory;
-        }
-
-        private static bool IsRwx(NtQueryVirtualMemoryDelegate query, IntPtr address)
-        {
-            var info = new MEMORY_BASIC_INFORMATION();
-            uint returned;
-            if (query(new IntPtr(-1), address, 0, ref info,
-                (uint)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)), out returned) != 0)
-                return false;
-            return IsRwxRegion(ref info);
-        }
-
-        private static bool IsRwxRegion(ref MEMORY_BASIC_INFORMATION info)
-        {
-            return info.State == 0x1000 &&           // MEM_COMMIT
-                   (info.Protect & 0xFF) == 0x40 &&  // PAGE_EXECUTE_READWRITE
-                   (info.Protect & 0x100) == 0;      // no PAGE_GUARD
-        }
-
-        private static IntPtr ScanForRwx(NtQueryVirtualMemoryDelegate query)
-        {
-            long userSpaceMax = IntPtr.Size == 8 ? 0x7FFFFFFFFFFF : 0x7FFFFFFF;
-            long addr = 0x10000; // lowest possible user-mode allocation
-
-            while (addr < userSpaceMax)
-            {
-                var info = new MEMORY_BASIC_INFORMATION();
-                uint returned;
-                var status = query(new IntPtr(-1), new IntPtr(addr), 0, ref info,
-                    (uint)Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)), out returned);
-                if (status != 0)
-                    break; // walked past the highest mapped region
-
-                if (IsRwxRegion(ref info) && info.Type != 0x1000000) // skip MEM_IMAGE
-                {
-                    return info.BaseAddress;
-                }
-
-                long next = info.BaseAddress.ToInt64() + info.RegionSize.ToInt64();
-                if (next <= addr)
-                    next = addr + 0x1000; 
-                addr = next;
-            }
-            return IntPtr.Zero;
-        }
-
-
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-        private delegate IntPtr GetTebDelegate();
-
-        // for the TEB access, we need to execute code in this RWX memory
-        // rwx memory is found by the runtime scanner
-        public static IntPtr GetTebAddress()
-        {
-            IntPtr executableMemory = FindExecutableMemory();
-            if (executableMemory == IntPtr.Zero)
-                return IntPtr.Zero;
-
-            // passing the executable memory to the GetTeb function
-            return GetTeb(executableMemory);
-        }
-
-        public static IntPtr GetTeb(IntPtr executableMemory)
-        {
-            var processorArch = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
-            byte[] asm;
-            if (processorArch == "ARM64")
-                // mov x0, x18; ret
-                asm = new byte[] { 0xE0, 0x03, 0x12, 0xAA, 0xC0, 0x03, 0x5F, 0xD6 };
-            else if (IntPtr.Size == 8)
-                // mov rax, qword ptr gs:[0x30]; ret
-                asm = new byte[] { 0x65, 0x48, 0xA1, 0x30, 0, 0, 0, 0, 0, 0, 0, 0xC3 };
-            else
-                // mov eax, dword ptr fs:[0x18]; ret
-                asm = new byte[] { 0x64, 0xA1, 0x18, 0, 0, 0, 0xC3 };
-
-            var getTeb = (GetTebDelegate)Marshal.GetDelegateForFunctionPointer(
-                executableMemory, typeof(GetTebDelegate));
-
-            byte[] saved = new byte[asm.Length];
-            Marshal.Copy(executableMemory, saved, 0, asm.Length);
-            
-            IntPtr teb;
-            
-            try
-            {
-                Marshal.Copy(asm, 0, executableMemory, asm.Length);
-                teb = getTeb();
-            }
-            finally
-            {
-                Marshal.Copy(saved, 0, executableMemory, asm.Length);
-            }
-
-            return teb;
-        }
-
+        // Asked from the system rather than read through a code stub, so no executable
+        // memory is needed to reach the loader's module list. Zero when the query fails.
         public static IntPtr GetPebAddress()
         {
-            IntPtr tebAddress = GetTebAddress();
-            if (tebAddress == IntPtr.Zero)
-                return IntPtr.Zero;
-
-            IntPtr pebAddress = Marshal.ReadIntPtr(IntPtrAdd(tebAddress, IntPtr.Size == 8 ? 0x60 : 0x30));
-            return pebAddress;
+            var query = QueryProcessInfo();
+            if (query == null) return IntPtr.Zero;
+            var info = new ProcessBasicInfo();
+            uint returnLength;
+            var status = query(new IntPtr(-1), ProcessBasicInfoClass, ref info,
+                (uint)Marshal.SizeOf(typeof(ProcessBasicInfo)), out returnLength);
+            return status == 0 ? info.PebAddress : IntPtr.Zero;
         }
 
         public static IntPtr ResolveModuleFromPeb(string moduleName)

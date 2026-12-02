@@ -34,19 +34,4 @@ namespace CSharpAgent
     // The injected agent's entry point: no arguments, never returns.
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate int EntryDelegate();
-
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct MEMORY_BASIC_INFORMATION
-    {
-        public IntPtr BaseAddress;
-        public IntPtr AllocationBase;
-        public uint AllocationProtect;
-        public IntPtr RegionSize;
-        public uint State;
-        public uint Protect;
-        public uint Type;
-    }
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    internal delegate int NtQueryVirtualMemoryDelegate(IntPtr processHandle, IntPtr baseAddress, int memoryInformationClass, ref MEMORY_BASIC_INFORMATION memoryInformation, uint memoryInformationLength, out uint returnLength);
 }

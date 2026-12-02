@@ -17,6 +17,7 @@ namespace CSharpAgent
     //   [exit] …     every fatal branch — the last [exit] names the death
     //   [cmd] 0x…    a delivered operator command
     //   [inj n]      ShellcodeRunner inject steps — the process-vanish marker is [inj 8]
+    //   [boot]       PEB resolved (Program) — absent when the PEB query fails
     internal static class Diag
     {
         // MB_SETFOREGROUND | MB_TOPMOST | MB_ICONINFORMATION — a diag box must never hide

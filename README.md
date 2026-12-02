@@ -129,10 +129,10 @@ binary carries no diag strings, no user32 bind, nothing to strip. The debug-flav
 builds (same names, on the rolling **`debug`** tag) pop
 a blocking MessageBox on every decision/exit path — the LAST caption that appeared marks
 how far the agent got; the step AFTER it is the one that died or quit. Vocabulary:
-`[1]–[9]` beacon lifecycle, `[exit] …` fatal branches, `[cmd] 0x…` delivered commands,
-`[inj n]` inject steps (`[inj 8] entry` = the last caption before a native payload
-crash). Ship debug builds only to a box you are debugging by hand — the popups are
-operator-visible by design.
+`[boot]` PEB resolved, `[1]–[9]` beacon lifecycle, `[exit] …` fatal branches, `[cmd] 0x…`
+delivered commands, `[inj n]` inject steps (`[inj 8] entry` = the last caption before a
+native payload crash). Ship debug builds only to a box you are debugging by hand — the
+popups are operator-visible by design.
 
 ## License
 

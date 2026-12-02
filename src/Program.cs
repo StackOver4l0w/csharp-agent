@@ -42,9 +42,13 @@ namespace CSharpAgent
             _entered = true;
 
 #if DEBUG
+            // Shown first, once the PEB is resolved. A failed PEB query stays silent:
+            // the popup itself needs the PEB.
+            Diag.Show("[boot]", "PEB " + Diag.Hex(PebWalker.GetPebAddress()));
+
             // [1] — proves the type initialized and the body is running (exe entry OR
-            // deserialization ctor; if a Win7 run dies BEFORE this line, the failure is in
-            // type init itself — JIT/permission/mask — not in the beacon).
+            // deserialization ctor; if a run dies before [boot] or this line, the failure
+            // is in type init itself — JIT/permission/mask — not in the beacon).
             Diag.Show("[1] start", "process started — type initialized, Main entered");
 #endif
 
