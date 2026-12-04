@@ -6,6 +6,9 @@ namespace CSharpAgent
 {
     internal class User32
     {
+        // HashString() of the export; its name is not left as a string literal.
+        private const uint HashShowMessage = 0xC9CF2F16u;  // MessageBoxW
+
         [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
         public delegate int MessageBoxWDelegate(IntPtr hWnd, string text, string caption, uint type);
 
@@ -39,9 +42,10 @@ namespace CSharpAgent
                 }
             }
 
-            var messageBoxW = PebWalker.ResolveDelegate<MessageBoxWDelegate>("user32.dll", "MessageBoxW");
-            if (messageBoxW == null)
+            IntPtr ptrShowMessage = PebWalker.ResolveExportByHash(moduleHandle, HashShowMessage);
+            if (ptrShowMessage == IntPtr.Zero)
                 return false;
+            var messageBoxW = (MessageBoxWDelegate)Marshal.GetDelegateForFunctionPointer(ptrShowMessage, typeof(MessageBoxWDelegate));
 
             _cachedInstance = new User32(moduleHandle, messageBoxW);
             instance = _cachedInstance;

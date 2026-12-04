@@ -36,26 +36,6 @@ namespace CSharpAgent
             return new IntPtr((IntPtr.Size == 8 ? p0.ToInt64() : p0.ToInt32()) + p1);
         }
 
-        public static TDelegate ResolveDelegate<TDelegate>(string moduleName, string exportName) where TDelegate : class
-        {
-            IntPtr moduleHandle = ResolveModuleFromPeb(moduleName);
-
-            if (moduleHandle == IntPtr.Zero)
-                return null;
-
-            IntPtr ptrExport = ResolveExportByHash(moduleHandle, HashString(exportName));
-            if (ptrExport == IntPtr.Zero)
-                return null;
-
-            return Marshal.GetDelegateForFunctionPointer(ptrExport, typeof(TDelegate)) as TDelegate;
-        }
-
-        public static IntPtr ResolveFromModuleByHash(string moduleName, ulong exportHash)
-        {
-            IntPtr moduleBase = ResolveModuleFromPeb(moduleName);
-            return ResolveExportByHash(moduleBase, exportHash);
-        }
-
         private static IntPtr NtdllBase()
         {
             if (cachedNtdllBase != IntPtr.Zero) return cachedNtdllBase;
